@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -83,6 +84,62 @@ def main() -> int:
         listed = [l.strip() for l in out.splitlines() if l.startswith("  ") and not l.strip().startswith("SEC")]
         checks["changed-since lists exact changed paths (no report folder)"] = listed == ["app.ts"]
         checks["changed-since flags findings in changed files"] = "SEC-001" in out and "1 other open" in out
+    with tempfile.TemporaryDirectory() as d:
+        repo = Path(d)
+        (repo / "route.ts").write_bytes(b"export function GET() {}\n")
+        (repo / "middleware.ts").write_bytes(b"requireAdmin();\n")
+        (repo / ".env").write_text("X=1\n")
+        dirs = [repo / "docs" / "audit" / n for n in ("1", "2", "3")]
+        for x in dirs:
+            x.mkdir(parents=True)
+
+        def rej(title, control):
+            return {"title": title, "area": "SEC", "locations": [{"path": "route.ts", "line": 1}],
+                    "reason": "admin role enforced", "controls": [{"path": control}]}
+
+        def run(script, *a):
+            return subprocess.run([sys.executable, str(S / script), *map(str, a), "--root", str(repo)],
+                                  capture_output=True, text=True, encoding="utf-8",
+                                  env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+
+        def read(x):
+            return json.loads((x / "findings.json").read_text(encoding="utf-8"))
+
+        first = doc("aaa", [])
+        first["rejected"] = [rej("No auth on admin route", "middleware.ts"), rej("Env based", ".env")]
+        (dirs[0] / "findings.json").write_text(json.dumps(first))
+        checks["rejected: convert accepts the list"] = run("findings_convert.py", dirs[0]).returncode == 0
+        stamped = read(dirs[0])["rejected"]
+        checks["rejected: hashes stored, never for env files"] = (
+            set(stamped[0]["code_hashes"]) == {"route.ts", "middleware.ts"} and ".env" not in stamped[1]["code_hashes"])
+        (repo / "middleware.ts").write_bytes(b"requireAdmin();\r\n")
+        out = run("audit_diff.py", "--changed-since", dirs[0]).stdout
+        checks["rejected: unchanged code still holds (CRLF ignored)"] = "= No auth on admin route" in out
+        checks["rejected: unhashable control is rechecked"] = "? Env based" in out
+        for x in dirs[1:]:
+            (x / "findings.json").write_text(json.dumps(doc("bbb", [])))
+        run("audit_diff.py", dirs[0], dirs[1])
+        checks["rejected: carried into the next audit"] = [r["title"] for r in read(dirs[1])["rejected"]] == ["No auth on admin route"]
+        run("audit_diff.py", dirs[0], dirs[1])
+        checks["rejected: carried once"] = len(read(dirs[1])["rejected"]) == 1
+        (repo / "middleware.ts").write_text("// check removed\n")
+        run("findings_convert.py", dirs[1])
+        out = run("audit_diff.py", "--changed-since", dirs[1]).stdout
+        checks["rejected: control changed means recheck"] = "? No auth on admin route" in out and "[changed: middleware.ts]" in out
+        run("audit_diff.py", dirs[1], dirs[2])
+        checks["rejected: changed control is not carried over"] = "rejected" not in read(dirs[2])
+        bad = doc("x", [])
+        bad["rejected"] = [{**rej("t", "../outside"), "reason": ""}]
+        errs = fc.validate(bad)
+        checks["rejected: missing reason and outside path refused"] = len(errs) == 2
+        m = repo / "merge"
+        m.mkdir()
+        a, b = doc("c", [f("SEC-001", "Reported issue", "high", "route.ts")]), doc("c", [])
+        b["rejected"] = [rej("Reported issue", "middleware.ts"), rej("Other", "middleware.ts")]
+        (m / "findings.a.json").write_text(json.dumps(a))
+        (m / "findings.b.json").write_text(json.dumps(b))
+        run("findings_convert.py", m, "--merge")
+        checks["rejected: merged, but a reported finding wins"] = [r["title"] for r in read(m)["rejected"]] == ["Other"]
     for k, ok in checks.items():
         print(("✓ " if ok else "✗ ") + k)
     return 0 if all(checks.values()) else 1

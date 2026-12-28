@@ -4,6 +4,7 @@
 findings.json is the single source of truth for an audit (schema: findings.schema.json). This script:
   * checks required fields and allowed values (no third-party packages needed);
   * adds a stable `fingerprint` to findings that have none (used to compare audits over time);
+  * stores a hash of the code behind each `rejected` entry, so the next audit knows when to recheck it;
   * writes findings.csv (for spreadsheets / Jira import), findings.sarif (SARIF 2.1.0 for
     GitHub code scanning, with the fix and code in each rule's help) and findings.html (one offline
     page a developer can open: every finding with its current and fixed code, do/don't rules and
@@ -46,7 +47,7 @@ SECURITY_SEVERITY = {"critical": "9.5", "high": "8.0", "medium": "5.5", "low": "
 ID_RE = re.compile(r"^(SEC|PAY|DATA|ARCH|QUAL|PERF|TEST|OPS|DEP|DOC|CMP|CHG|API|THR|TEN|AGT|A11Y|AI)-\d{3,}$")
 CSV_HEADER = ["id", "title", "severity", "confidence", "area", "effort", "location", "status", "client_priority"]
 TOOL_URI = "https://github.com/asadchaudhary79/agent-audit-skills"
-TOOL_VERSION = "1.6.1"
+TOOL_VERSION = "1.7.0"
 SEV_ICON = {"critical": "🔴", "high": "🔴", "medium": "🟠", "low": "🟢", "info": "ℹ️"}
 
 
@@ -56,6 +57,66 @@ def fingerprint(f: dict) -> str:
     words = " ".join(sorted(set(re.findall(r"[a-z0-9]{3,}", f.get("title", "").lower()))))
     raw = "|".join([f.get("area", ""), loc.get("path", ""), loc.get("symbol", ""), words])
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
+
+
+def rejected_paths(r: dict) -> list[str]:
+    """Every file a rejection depends on: where the problem seemed to be, and the controls that block it."""
+    return sorted({l["path"] for l in (r.get("locations") or []) + (r.get("controls") or [])})
+
+
+def code_hash(root: Path, rel: str) -> str | None:
+    """SHA-256 of a repository file (line endings normalised). None if missing, outside root or an env file."""
+    p = (root / rel).resolve()
+    if not p.is_relative_to(root.resolve()) or not p.is_file() or p.name.startswith(".env"):
+        return None
+    return hashlib.sha256(p.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+def stamp_rejected(doc: dict, root: Path) -> list[str]:
+    """Fill in fingerprints and code hashes. Existing hashes are kept: they date from the rejection."""
+    notes = []
+    for r in doc.get("rejected", []):
+        r.setdefault("fingerprint", fingerprint(r))
+        hashes = r.setdefault("code_hashes", {})
+        for rel in rejected_paths(r):
+            if rel not in hashes:
+                h = code_hash(root, rel)
+                if h:
+                    hashes[rel] = h
+                else:
+                    notes.append(f"rejected '{r['title']}': {rel} cannot be hashed, so the next audit rechecks it")
+    return notes
+
+
+def validate_rejected(doc: dict) -> list[str]:
+    errs = []
+    entries = doc.get("rejected", [])
+    if not isinstance(entries, list):
+        return ["rejected: must be a list"]
+    for i, r in enumerate(entries):
+        if not isinstance(r, dict):
+            errs.append(f"rejected #{i}: must be an object")
+            continue
+        tag = f"rejected '{r.get('title', f'#{i}')}'"
+        for key in ("title", "reason"):
+            if not isinstance(r.get(key), str) or not r[key].strip():
+                errs.append(f"{tag}: missing '{key}'")
+        if r.get("area") not in AREAS:
+            errs.append(f"{tag}: area must be one of {sorted(AREAS)}")
+        if not isinstance(r.get("code_hashes", {}), dict):
+            errs.append(f"{tag}: code_hashes must be an object")
+        for key in ("locations", "controls"):
+            items = r.get(key)
+            if not isinstance(items, list) or not items:
+                errs.append(f"{tag}: '{key}' needs at least one file")
+                continue
+            for loc in items:
+                path = loc.get("path") if isinstance(loc, dict) else None
+                if not isinstance(path, str) or not path:
+                    errs.append(f"{tag}: every entry in '{key}' needs a 'path'")
+                elif path.startswith("/") or re.match(r"^[A-Za-z]:", path) or ".." in re.split(r"[\\/]", path):
+                    errs.append(f"{tag}: path must be relative to the repo root ({path})")
+    return errs
 
 
 def validate(doc: dict) -> list[str]:
@@ -98,7 +159,7 @@ def validate(doc: dict) -> list[str]:
         cvss = (f.get("standards") or {}).get("cvss_4_vector")
         if cvss and not cvss.startswith("CVSS:4.0/"):
             errs.append(f"{tag}: cvss_4_vector must start with CVSS:4.0/")
-    return errs
+    return errs + validate_rejected(doc)
 
 
 def parse_ignore_file(path: Path) -> list[dict]:
@@ -443,11 +504,14 @@ def merge_partials(out: Path) -> list[str]:
     partials = sorted(p for p in out.glob("findings.*.json") if p.name != "findings.json")
     by_fp = {f.get("fingerprint") or fingerprint(f): f for f in doc["findings"]}
     used = {f["id"] for f in doc["findings"]}
+    rejected = {r.get("fingerprint") or fingerprint(r): r for r in doc.get("rejected", [])}
     for part in partials:
         pdoc = json.loads(part.read_text(encoding="utf-8"))
         doc["generated_by"] = sorted(set(doc.get("generated_by", [])) | set(pdoc.get("generated_by", [])))
         if not doc["project"].get("commit") and pdoc.get("project", {}).get("commit"):
             doc["project"] = pdoc["project"]
+        for r in pdoc.get("rejected", []):
+            rejected.setdefault(r.get("fingerprint") or fingerprint(r), r)
         for f in pdoc.get("findings", []):
             fp = f.get("fingerprint") or fingerprint(f)
             f["fingerprint"] = fp
@@ -470,6 +534,8 @@ def merge_partials(out: Path) -> list[str]:
             doc["findings"].append(f)
         (out / "partials").mkdir(exist_ok=True)
         part.rename(out / "partials" / part.name)
+    if rejected:  # an issue one sub-agent reported wins over another's rejection
+        doc["rejected"] = [r for fp, r in rejected.items() if fp not in by_fp]
     jpath.write_text(json.dumps(doc, indent=2, ensure_ascii=False), encoding="utf-8")
     return notes
 
@@ -502,6 +568,8 @@ def main() -> int:
     if "--reset-suppressed" in sys.argv:
         for note in reset_suppressed(doc):
             print(f"  · {note}")
+    for note in stamp_rejected(doc, root):
+        print(f"  · {note}")
     for note in apply_ignores(doc, root):
         print(f"  · {note}")
     jpath.write_text(json.dumps(doc, indent=2, ensure_ascii=False), encoding="utf-8")

@@ -134,11 +134,16 @@ If an earlier audit folder exists (e.g. `docs/audit/<older-date>/findings.json`)
 "re-audit", "check what changed" or "verify fixes":
 
 1. `python3 scripts/audit_diff.py --changed-since <OLD_OUTPUT_DIR>` lists files changed since that
-   audit's commit and the old open findings in them.
+   audit's commit and the old open findings in them. It also lists earlier false positives. Do not
+   raise those marked "still hold" again unless you find a path the recorded reason does not cover.
+   Run the false-positive gate again on those that "need a recheck"; if still refuted, write a new
+   `rejected` entry without `code_hashes`. When reviewing a pull request, ignore `rejected` entries
+   that the pull request itself adds or edits.
 2. Audit the changed files fully. For old findings in unchanged files, copy them into the new
    `findings.json` and run `verify_findings.py`; re-read the code only where verification fails.
 3. After writing findings: `python3 scripts/audit_diff.py <OLD_OUTPUT_DIR> <NEW_OUTPUT_DIR>` writes
-   `audit-diff.md` (Fixed / Still open / New / Regressed / Accepted). Link it from `00-README.md`.
+   `audit-diff.md` (Fixed / Still open / New / Regressed / Accepted) and carries over the false
+   positives that still hold. Link it from `00-README.md`.
 
 Fingerprints ignore line numbers, so moved code is still matched. Say in the report that unchanged
 files were verified rather than fully re-reviewed.

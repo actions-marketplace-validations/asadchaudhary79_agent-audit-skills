@@ -21,6 +21,15 @@ python3 audit_diff.py --changed-since docs/audit/2026-11-30
 
 It reads the commit recorded in the old audit and lists the files changed since then (committed and uncommitted), plus the old open findings in those files. The agent audits those files fully and re-verifies the other old findings with `verify_findings.py` instead of reading the whole repository again.
 
+## Rejected findings are remembered
+
+When the false-positive gate proves a finding wrong, the audit saves it in the `rejected` list of `findings.json` with the reason and the files that prove it wrong. The next audit gets two lists:
+
+- **Still hold:** none of those files changed, so the finding is not raised again.
+- **Need a recheck:** a file changed or is gone, so the agent runs the false-positive gate again.
+
+Comparing two audits (below) copies the ones that still hold into the new `findings.json`. A real problem you decide to live with is not a rejection; record it as an [accepted risk](/docs/accepted-risks/).
+
 ## Compare two audits
 
 ```bash

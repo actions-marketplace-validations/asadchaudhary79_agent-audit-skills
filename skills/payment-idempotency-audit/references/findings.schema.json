@@ -18,9 +18,36 @@
     },
     "generated_at": {"type": "string", "description": "ISO 8601 date-time"},
     "generated_by": {"type": "array", "items": {"type": "string"}, "description": "Skills that contributed, e.g. security-audit@1.5.0"},
-    "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}}
+    "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}},
+    "rejected": {"type": "array", "items": {"$ref": "#/$defs/rejected"}, "description": "Candidates the false-positive gate refuted, kept so the next audit does not raise them again."}
   },
   "$defs": {
+    "rejected": {
+      "type": "object",
+      "required": ["title", "area", "locations", "reason", "controls"],
+      "properties": {
+        "title": {"type": "string", "maxLength": 160},
+        "area": {"$ref": "#/$defs/finding/properties/area"},
+        "locations": {"allOf": [{"$ref": "#/$defs/finding/properties/locations"}], "minItems": 1},
+        "reason": {"type": "string", "description": "One line: why this is not a problem"},
+        "controls": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Every file that proves the finding wrong. The rejection is rechecked when one of them changes.",
+          "items": {
+            "type": "object",
+            "required": ["path"],
+            "properties": {
+              "path": {"type": "string"},
+              "note": {"type": "string", "description": "What this file does, e.g. 'matcher covers /api/admin/*'"}
+            }
+          }
+        },
+        "refs": {"type": "array", "items": {"type": "string"}, "description": "Prescan candidate IDs"},
+        "fingerprint": {"type": "string", "description": "Filled in by findings_convert.py."},
+        "code_hashes": {"type": "object", "additionalProperties": {"type": "string"}, "description": "SHA-256 of each file at the time of the rejection. Filled in by findings_convert.py. Do not write by hand."}
+      }
+    },
     "finding": {
       "type": "object",
       "required": ["id", "title", "severity", "confidence", "area", "status", "locations"],

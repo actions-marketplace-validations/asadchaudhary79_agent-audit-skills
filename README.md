@@ -326,7 +326,7 @@ recon.py ──► prescan.py ──► agent review ──► false-positive ga
 | False-positive gate | Every Medium+ finding lists the controls that would make it false and checks them in the code (`stands` / `downgraded` / `refuted`). Severity follows a rubric with CVSS 4.0 and OWASP Top 10:2025 mapping. |
 | `verify_findings.py` | Opens every reported `file:line` and checks the quoted code really is there; flags evidence that looks like a secret. Stops hallucinated findings. |
 | `findings_convert.py` | Validates `findings.json`, applies accepted risks from `.audit-ignore.yml`, writes `findings.csv`, **`findings.sarif`** for the GitHub Security tab (with the fix in each alert) and **`findings.html`**, an offline developer report with the current and fixed code side by side. `--merge` combines results from parallel sub-agents. |
-| `audit_diff.py` | Re-audits: only changed files are reviewed again, and `audit-diff.md` shows Fixed / Still open / New / Regressed. |
+| `audit_diff.py` | Re-audits: only changed files are reviewed again, and `audit-diff.md` shows Fixed / Still open / New / Regressed. Findings rejected as false positives are remembered with the reason, and rechecked only when the code behind the rejection changes. |
 | `issues_export.py` | Turns open findings into **GitHub issues**: one per finding with severity/area labels, a link to the line, the fix and before/after code. Preview by default; `--create` (through `gh`, only when you ask) skips findings that already have an issue. |
 | `audit_gate.py` | CI gate: fails only on **new** open findings at or above a severity. Known findings in `.audit-baseline.json` and accepted risks don't block. |
 
