@@ -152,6 +152,24 @@ problem; `evidence.snippet` is copied **exactly** from that location (it is chec
 `verify_findings.py`) and never contains a secret value. Use `"locations": []` only for project-wide
 findings such as "no tests".
 
+**Rejected candidates.** What the false-positive gate refuted goes in a top-level `rejected` list next
+to `findings`:
+
+```json
+"rejected": [{
+  "title": "Admin users route has no auth check",
+  "area": "SEC",
+  "locations": [{"path": "app/api/admin/users/route.ts", "line": 4}],
+  "reason": "middleware.ts requires the admin role for every /api/admin route.",
+  "controls": [{"path": "middleware.ts", "note": "matcher covers /api/admin/:path*"}]
+}]
+```
+
+List **every** file the rejection relies on in `controls` (it may be the same file as the location).
+`findings_convert.py` stores a hash of each file; the next audit skips the entry while all of them are
+unchanged and rechecks it when one changes. A rejection means "not a bug". A real problem the team
+decides to live with is an accepted risk (`.audit-ignore.yml`), never a rejection.
+
 CSV header (generated):
 
 ```csv

@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.7.0 — 2026-12-28
+
+Rejected findings are remembered between audits.
+
+- **New `rejected` list in `findings.json`.** When the false-positive gate refutes a finding, the audit
+  records the reason and every file that proves it wrong. `findings_convert.py` validates the list and
+  stores a hash of those files. Before, the reason was only in the report and the next audit could
+  raise the same false alarm.
+- **`audit_diff.py --changed-since`** lists earlier false positives that still hold and those to recheck
+  because a file behind the rejection changed or is gone. Comparing two audits carries the ones that
+  still hold into the new `findings.json`.
+- `--merge` keeps rejections from parallel sub-agents; if one reported the issue, the finding wins.
+- Audits made before this version have no `rejected` list, so this starts with the next audit.
+
 ## 1.6.1 — 2026-12-22
 
 - **Fix: `issues_export.py --create` could open duplicates when run twice in a row.** Found by testing

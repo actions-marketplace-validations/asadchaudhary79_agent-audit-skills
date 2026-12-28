@@ -75,7 +75,9 @@ Before a Medium/High/Critical finding goes into a report:
    - `stands` — nothing blocks it; keep the severity;
    - `downgraded` — a partial control exists; lower the severity and say why;
    - `refuted` — a control fully blocks it; **do not report it as a finding**; list it under
-     "Rejected candidates" with the reason.
+     "Rejected candidates" with the reason, and add it to `rejected` in `findings.json` (format in
+     `references/findings-format.md`) with every file that proves it wrong, so the next audit does
+     not raise it again.
 4. **Independent check (when you can):** if your agent can start sub-agents, give each High/Critical
    finding to a fresh sub-agent with only the finding's location and claim (not your reasoning) and
    ask it to prove the finding wrong. Keep the finding only if it cannot.
